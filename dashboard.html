@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test Monitoring Dashboard — Demo</title>
+<style>
+  * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+  body { margin: 0; background: #f4f6fb; color: #0f172a; }
+  header { background: #fff; border-bottom: 1px solid #e2e8f0; padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; }
+  header h1 { margin: 0; font-size: 20px; }
+  .demo-badge { background: #fef3c7; color: #92400e; border-radius: 999px; padding: 4px 12px; font-size: 12px; font-weight: 700; }
+  .layout { display: grid; grid-template-columns: 1fr 280px; gap: 16px; padding: 16px 24px; align-items: start; }
+  .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 16px; margin-bottom: 16px; }
+  .summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .stat { border-radius: 12px; padding: 12px; text-align: center; cursor: pointer; }
+  .stat b { display: block; font-size: 24px; }
+  .stat span { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+  .running { background: #dbeafe; } .passed { background: #dcfce7; }
+  .failed { background: #fee2e2; } .hung { background: #fef3c7; }
+  .alert { background: #fae8ff; } .total { background: #e2e8f0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { background: #fff1f2; color: #9f1239; border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  input, select, button { padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; font-size: 14px; }
+  button.active { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
+  .units { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+  .unit { border-radius: 12px; padding: 14px; cursor: pointer; border: 1px solid #e2e8f0; }
+  .unit:hover { box-shadow: 0 4px 14px rgba(15,23,42,.10); }
+  .unit h3 { margin: 0 0 6px; font-size: 15px; }
+  .unit p { margin: 2px 0; font-size: 13px; color: #475569; }
+  .badge { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 11px; font-weight: 800; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e2e8f0; }
+  tr[data-id] { cursor: pointer; } tr[data-id]:hover { background: #f8fafc; }
+  .week { display: flex; gap: 8px; align-items: flex-end; height: 120px; }
+  .day { flex: 1; text-align: center; cursor: pointer; }
+  .bar { background: #22c55e; border-radius: 6px 6px 0 0; margin: 0 auto; width: 70%; }
+  .day span { font-size: 12px; color: #475569; }
+  #detail { position: sticky; top: 16px; }
+  footer { text-align: center; padding: 14px; background: #fff; border-top: 1px solid #e2e8f0; font-size: 13px; font-style: italic; color: #64748b; }
+  footer b { color: #1e3a8a; font-style: normal; }
+  @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Test Monitoring Dashboard</h1>
+  <span class="demo-badge">DEMO DATA — no real units</span>
+</header>
+
+<div class="layout">
+  <main>
+    <section class="card">
+      <h2>Major Failures</h2>
+      <div class="chips" id="failures"></div>
+    </section>
+
+    <section class="card">
+      <h2>Unit Status</h2>
+      <div class="toolbar">
+        <input id="search" type="search" placeholder="Search model, station, status, symptom, location">
+        <select id="model"><option value="">All models</option></select>
+        <button id="viewCards" class="active">Cards</button>
+        <button id="viewTable">Table</button>
+        <button id="clear">Clear filters</button>
+      </div>
+      <div class="units" id="units"></div>
+      <div id="tableWrap" style="display:none"></div>
+    </section>
+
+    <section class="card">
+      <h2>Passed This Week</h2>
+      <div class="week" id="week"></div>
+      <div id="passedList"></div>
+    </section>
+  </main>
+
+  <aside>
+    <section class="card" id="detail">
+      <h2>Status Summary</h2>
+      <div class="summary-grid" id="summary"></div>
+      <div id="detailBody" style="margin-top:14px"></div>
+    </section>
+  </aside>
+</div>
+
+<footer>Created and maintained by <b>Yashwanth Poola</b> · Demo version with generated sample data</footer>
+
+<script>
+let DATA = null, statusFilter = "", symptomFilter = "", dayFilter = "", view = "cards";
+const $ = id => document.getElementById(id);
+const badge = s => `<span class="badge ${s.toLowerCase()}">${s}</span>`;
+
+async function load() {
+  DATA = await (await fetch("/api/demo/units")).json();
+  render();
+}
+function filtered() {
+  const q = $("search").value.toLowerCase(), m = $("model").value;
+  return DATA.units.filter(u =>
+    (!statusFilter || u.status === statusFilter) &&
+    (!symptomFilter || u.symptom === symptomFilter) &&
+    (!m || u.model === m) &&
+    (!q || [u.model, u.station, u.status, u.symptom || "", u.location].join(" ").toLowerCase().includes(q)));
+}
+function render() {
+  const s = DATA.summary;
+  $("summary").innerHTML = [
+    ["total", DATA.total, "Total", ""], ["running", s.running, "Running", "RUNNING"],
+    ["passed", s.passed, "Passed", "PASSED"], ["failed", s.failed, "Failed", "FAILED"],
+    ["hung", s.hung, "Hung", "HUNG"], ["alert", s.alert, "Alert", "ALERT"],
+  ].map(([c, n, label, f]) => `<div class="stat ${c}" onclick="setStatus('${f}')"><b>${n}</b><span>${label}</span></div>`).join("");
+
+  $("failures").innerHTML = DATA.major_failures.map(f =>
+    `<span class="chip" onclick="setSymptom('${f.symptom.replace(/'/g, "\\'")}')">${f.symptom} · ${f.count}</span>`).join("") || "No failures";
+
+  const models = [...new Set(DATA.units.map(u => u.model))];
+  if ($("model").options.length === 1) models.forEach(m => $("model").add(new Option(m, m)));
+
+  const units = filtered();
+  $("units").style.display = view === "cards" ? "grid" : "none";
+  $("tableWrap").style.display = view === "table" ? "block" : "none";
+  $("units").innerHTML = units.map(u => `
+    <article class="unit" onclick="showDetail('${u.id}')">
+      <h3>${u.model}</h3>${badge(u.status)}
+      <p>Station: ${u.station}</p><p>${u.location}</p>
+      ${u.symptom ? `<p><strong>${u.symptom}</strong></p>` : ""}
+      <p>Started: ${u.started_at.replace("T", " ")}</p>
+    </article>`).join("");
+  $("tableWrap").innerHTML = `<table><tr><th>Model</th><th>Status</th><th>Station</th><th>Location</th><th>Symptom</th></tr>${
+    units.map(u => `<tr data-id="${u.id}" onclick="showDetail('${u.id}')"><td>${u.model}</td><td>${badge(u.status)}</td><td>${u.station}</td><td>${u.location}</td><td>${u.symptom || "—"}</td></tr>`).join("")}</table>`;
+
+  const days = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+  const counts = days.map((_, i) => DATA.passed_history.filter(p => {
+    const d = new Date(p.passed_at); return ((d.getDay() + 6) % 7) === i;
+  }).length);
+  const max = Math.max(...counts, 1);
+  $("week").innerHTML = days.map((d, i) =>
+    `<div class="day" onclick="setDay(${i})"><div class="bar" style="height:${Math.max(4, counts[i] / max * 90)}px"></div><span>${d}<br>${counts[i]}</span></div>`).join("");
+  const passed = DATA.passed_history.filter(p => dayFilter === "" || ((new Date(p.passed_at).getDay() + 6) % 7) === dayFilter);
+  $("passedList").innerHTML = `<table><tr><th>#</th><th>Model</th><th>Station</th><th>Passed at</th></tr>${
+    passed.map((p, i) => `<tr><td>${i + 1}</td><td>${p.model}</td><td>${p.station}</td><td>${p.passed_at.replace("T", " ")}</td></tr>`).join("")}</table>`;
+}
+function setStatus(f) { statusFilter = statusFilter === f ? "" : f; symptomFilter = ""; render(); }
+function setSymptom(f) { symptomFilter = symptomFilter === f ? "" : f; statusFilter = ""; render(); }
+function setDay(i) { dayFilter = dayFilter === i ? "" : i; render(); }
+function showDetail(id) {
+  const u = DATA.units.find(x => x.id === id);
+  $("detailBody").innerHTML = `<h3>${u.model}</h3>${badge(u.status)}
+    <p>Station: ${u.station}<br>${u.location}</p>
+    ${u.symptom ? `<p><strong>Symptom:</strong> ${u.symptom}</p>` : "<p>In process</p>"}
+    <p>Started: ${u.started_at.replace("T", " ")}<br>Last update: ${u.updated_at.replace("T", " ")}</p>`;
+}
+$("search").oninput = render; $("model").onchange = render;
+$("viewCards").onclick = () => { view = "cards"; $("viewCards").classList.add("active"); $("viewTable").classList.remove("active"); render(); };
+$("viewTable").onclick = () => { view = "table"; $("viewTable").classList.add("active"); $("viewCards").classList.remove("active"); render(); };
+$("clear").onclick = () => { statusFilter = symptomFilter = dayFilter = ""; $("search").value = ""; $("model").value = ""; render(); };
+load(); setInterval(load, 60000);
+</script>
+</body>
+</html>
